@@ -62,6 +62,7 @@ internal static class Native
 
 public sealed class Manager : ApplicationContext
 {
+    private readonly MonitorManager monitorManager;
     readonly string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowAnchor", "settings.json");
     readonly Dictionary<IntPtr, LockButton> overlays = new();
     readonly Dictionary<IntPtr, uint> trackedPids = new();
@@ -105,6 +106,32 @@ public sealed class Manager : ApplicationContext
             RefreshOverlayVisibility();
         };
         startupVisibilityTimer.Start();
+        // WA-301-06: Initialize read-only monitor monitoring.
+monitorManager = new MonitorManager(new ScreenMonitorProvider());
+
+var monitorStartupTimer = new System.Windows.Forms.Timer
+{
+    Interval = 100
+};
+
+monitorStartupTimer.Tick += (_, _) =>
+{
+    monitorStartupTimer.Stop();
+    monitorStartupTimer.Dispose();
+
+    try
+    {
+        monitorManager.Refresh();
+        monitorManager.StartWatching();
+    }
+    catch (Exception ex)
+    {
+        System.Diagnostics.Debug.WriteLine(
+            $"MonitorManager initialization failed: {ex}");
+    }
+};
+
+monitorStartupTimer.Start();
         Scan();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplayChanged;
     }
@@ -318,6 +345,7 @@ public sealed class Manager : ApplicationContext
     }
     protected override void ExitThreadCore()
     {
+	monitorManager.Dispose();
         timer.Stop(); fallback.Stop(); startupVisibilityTimer.Stop();
         foreach(var hook in eventHooks) Native.UnhookWinEvent(hook);
         eventHooks.Clear();
