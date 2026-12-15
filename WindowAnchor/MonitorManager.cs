@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using Microsoft.Win32;
 
 namespace WindowAnchor;
 
 /// <summary>
 /// Maintains a last-known-good snapshot of active displays. Does not change
 /// window positions, lock states, or Windows display configuration.
-/// Display change subscriptions are added separately in WA-301-05.
+/// Display change notifications are subscribed through StartWatching().
 /// </summary>
 public sealed class MonitorManager : IMonitorManager
 {
@@ -13,12 +14,66 @@ public sealed class MonitorManager : IMonitorManager
     private readonly object sync = new();
     private IReadOnlyList<MonitorInfo> activeMonitors = Array.Empty<MonitorInfo>();
     private bool disposed;
+    private readonly SynchronizationContext? ownerContext;
+    private readonly int ownerThreadId;
+    private bool subscribed;
+    private int pendingDisplayRefresh;
 
     public event EventHandler<MonitorsChangedEventArgs>? MonitorsChanged;
 
     public MonitorManager(IMonitorProvider provider)
     {
         this.provider = provider ?? throw new ArgumentNullException(nameof(provider));
+        ownerContext = SynchronizationContext.Current;
+        ownerThreadId = Environment.CurrentManagedThreadId;
+    }
+
+    /// <summary>
+    /// Begin listening for Windows display changes. Call on the UI thread after
+    /// its message loop is running. No window or display state is changed.
+    /// </summary>
+    public void StartWatching()
+    {
+        lock (sync)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (subscribed) return;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+            subscribed = true;
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        lock (sync) { if (disposed || !subscribed) return; }
+        // Collapse bursts of duplicate Windows notifications into one pending refresh.
+        if (Interlocked.Exchange(ref pendingDisplayRefresh, 1) != 0) return;
+        void RefreshOnOwnerThread(object? state)
+        {
+            Interlocked.Exchange(ref pendingDisplayRefresh, 0);
+            lock (sync) { if (disposed) return; }
+            try { Refresh(); }
+            catch (ObjectDisposedException) { /* shutdown race */ }
+            catch (Exception ex) { Debug.WriteLine($"WindowAnchor display event refresh failed: {ex}"); }
+        }
+        try
+        {
+            if (ownerContext is not null)
+                ownerContext.Post(RefreshOnOwnerThread, null);
+            else if (Environment.CurrentManagedThreadId == ownerThreadId)
+                RefreshOnOwnerThread(null);
+            else
+            {
+                // Without a captured UI context, refresh on a worker thread.
+                // Production integration should construct the manager on the UI thread.
+                ThreadPool.QueueUserWorkItem(RefreshOnOwnerThread);
+            }
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref pendingDisplayRefresh, 0);
+            Debug.WriteLine($"WindowAnchor failed to dispatch display event: {ex}");
+        }
     }
 
     public IReadOnlyList<MonitorInfo> ActiveMonitors
@@ -85,9 +140,13 @@ public sealed class MonitorManager : IMonitorManager
         {
             if (disposed) return;
             disposed = true;
+            if (subscribed)
+            {
+                SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+                subscribed = false;
+            }
             MonitorsChanged = null;
         }
-        // The provider is caller-owned. WA-301-05 will add subscriptions
-        // and their cleanup without changing this ownership contract.
+        // Provider ownership remains with the caller. No event subscriptions remain.
     }
 }
