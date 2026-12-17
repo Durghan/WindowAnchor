@@ -60,8 +60,8 @@ public sealed class HomeLayoutStoreTests
             var loaded = store.Load();
 
             Assert.NotNull(loaded);
-            Assert.Equal(1, loaded.Monitors.Count);
-            Assert.Equal(1, loaded.Windows.Count);
+            Assert.Single(loaded.Monitors);
+            Assert.Single(loaded.Windows);
             Assert.Equal("DISPLAY1", loaded.Monitors[0].DeviceName);
             Assert.Equal(1920, loaded.Monitors[0].Width);
             Assert.Equal(100, loaded.Windows[0].X);
