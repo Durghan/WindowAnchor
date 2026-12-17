@@ -18,6 +18,14 @@ public sealed class HomeMonitor
 {
     public string DeviceName { get; set; } = "";
 
+    public string? DevicePath { get; set; }
+
+    public string? FriendlyName { get; set; }
+
+    public ushort? EdidManufacturerId { get; set; }
+
+    public ushort? EdidProductCodeId { get; set; }
+
     public int X { get; set; }
     public int Y { get; set; }
     public int Width { get; set; }
