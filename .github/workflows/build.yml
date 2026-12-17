@@ -11,6 +11,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Run automated tests
+        run: dotnet test WindowAnchor.Tests/WindowAnchor.Tests.csproj -c Release
       - name: Publish Windows x64
         run: dotnet publish WindowAnchor/WindowAnchor.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
       - uses: actions/upload-artifact@v4
