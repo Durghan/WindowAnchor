@@ -15,6 +15,7 @@ public sealed class NativeDisplayIdentityProvider
     private const int ERROR_INSUFFICIENT_BUFFER = 122;
 
     private const uint DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME = 2;
+    private const uint DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1;
 
     [DllImport("user32.dll")]
     private static extern int GetDisplayConfigBufferSizes(
@@ -34,6 +35,9 @@ public sealed class NativeDisplayIdentityProvider
     [DllImport("user32.dll")]
     private static extern int DisplayConfigGetDeviceInfo(
         ref DisplayConfigTargetDeviceName deviceName);
+    [DllImport("user32.dll")]
+    private static extern int DisplayConfigGetDeviceInfo(
+    ref DisplayConfigSourceDeviceName deviceName);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Luid
@@ -118,7 +122,14 @@ public sealed class NativeDisplayIdentityProvider
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
         public string MonitorDevicePath;
     }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DisplayConfigSourceDeviceName
+    {
+        public DisplayConfigDeviceInfoHeader Header;
 
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string ViewGdiDeviceName;
+    }
     public IReadOnlyList<NativeDisplayIdentity> GetActiveDisplays()
     {
         const int maxAttempts = 3;
@@ -181,8 +192,33 @@ public sealed class NativeDisplayIdentityProvider
 
                 bool hasNameInfo = nameResult == 0;
 
+                // WA-302-03B: Resolve Windows display source name.
+                var sourceName = new DisplayConfigSourceDeviceName
+                {
+                    Header = new DisplayConfigDeviceInfoHeader
+                    {
+                        Type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+
+                        Size = (uint)Marshal.SizeOf<
+                            DisplayConfigSourceDeviceName>(),
+
+                        AdapterId = path.SourceInfo.AdapterId,
+                        Id = path.SourceInfo.Id
+                    },
+
+                    ViewGdiDeviceName = string.Empty
+                };
+
+                int sourceResult =
+                    DisplayConfigGetDeviceInfo(ref sourceName);
+
+                bool hasSourceName = sourceResult == 0;
+
                 displays.Add(new NativeDisplayIdentity
                 {
+                    SourceDeviceName = hasSourceName
+                        ? sourceName.ViewGdiDeviceName
+                        : null,
                     AdapterLowPart =
                         path.TargetInfo.AdapterId.LowPart,
 
@@ -227,6 +263,7 @@ public sealed class NativeDisplayIdentityProvider
 public sealed class NativeDisplayIdentity
 {
     public uint AdapterLowPart { get; init; }
+    public string? SourceDeviceName { get; init; }
 
     public int AdapterHighPart { get; init; }
 
