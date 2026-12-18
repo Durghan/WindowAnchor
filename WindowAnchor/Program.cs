@@ -63,6 +63,7 @@ internal static class Native
 public sealed class Manager : ApplicationContext
 {
     private readonly MonitorManager monitorManager;
+    private readonly HomeLayoutStore homeLayoutStore = new();
     readonly string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WindowAnchor", "settings.json");
     readonly Dictionary<IntPtr, LockButton> overlays = new();
     readonly Dictionary<IntPtr, uint> trackedPids = new();
@@ -80,12 +81,20 @@ public sealed class Manager : ApplicationContext
     public Manager()
     {
         try { config=JsonSerializer.Deserialize<Config>(File.ReadAllText(file)) ?? new(); } catch { config=new(); }
-        var menu=new ContextMenuStrip();
-        menu.Items.Add("Settings...", null, (_,_)=>Settings());
-        menu.Items.Add("Remove stray padlocks / Refresh", null, (_,_)=>RebuildOverlays());
-        menu.Items.Add("Pause all locks", null, (_,_)=>TogglePause());
-        menu.Items.Add("Exit", null, (_,_)=>ExitThread());
-        tray=new NotifyIcon { Icon=SystemIcons.Shield, Text="WindowAnchor", Visible=true, ContextMenuStrip=menu };
+        var menu = new ContextMenuStrip();
+
+        menu.Items.Add(
+            "Save Home Layout...",
+            null,
+            (_, _) => SaveHomeLayout());
+
+        menu.Items.Add(new ToolStripSeparator());
+
+        menu.Items.Add("Settings...", null, (_, _) => Settings());
+        menu.Items.Add("Remove stray padlocks / Refresh", null, (_, _) => RebuildOverlays());
+        menu.Items.Add("Pause all locks", null, (_, _) => TogglePause());
+        menu.Items.Add("Exit", null, (_, _) => ExitThread());
+        tray =new NotifyIcon { Icon=SystemIcons.Shield, Text="WindowAnchor", Visible=true, ContextMenuStrip=menu };
         tray.DoubleClick += (_,_)=>Settings();
         // Discovery/overlay maintenance is separate from event-driven correction.
         timer=new System.Windows.Forms.Timer { Interval=2000 };
@@ -319,6 +328,129 @@ monitorStartupTimer.Start();
             config.Windows[key]=p;
         }
         ambiguous.Remove(h); Save(); Scan();
+    }
+    public HomeLayout CaptureHomeLayout()
+    {
+        // Refresh the list of supported application windows.
+        Scan();
+
+        var layout = new HomeLayout();
+
+        // Capture the current monitor arrangement.
+        foreach (var screen in Screen.AllScreens)
+        {
+            layout.Monitors.Add(new HomeMonitor
+            {
+                DeviceName = screen.DeviceName,
+                X = screen.Bounds.X,
+                Y = screen.Bounds.Y,
+                Width = screen.Bounds.Width,
+                Height = screen.Bounds.Height,
+                IsPrimary = screen.Primary
+            });
+        }
+
+        // Capture supported application windows.
+        foreach (var entry in overlays.ToArray())
+        {
+            IntPtr hwnd = entry.Key;
+            LockButton button = entry.Value;
+
+            if (!Native.IsWindow(hwnd))
+                continue;
+
+            if (!Native.IsWindowVisible(hwnd))
+                continue;
+
+            if (Native.IsIconic(hwnd) || Native.IsZoomed(hwnd))
+                continue;
+
+            // Skip windows with ambiguous identities.
+            if (ambiguous.Contains(hwnd))
+                continue;
+
+            Native.GetWindowThreadProcessId(hwnd, out uint pid);
+
+            if (!trackedPids.TryGetValue(hwnd, out uint expectedPid)
+                || pid != expectedPid)
+                continue;
+
+            if (!Native.GetWindowRect(hwnd, out var rect))
+                continue;
+
+            var description = Describe(hwnd);
+
+            if (!description.HasValue)
+                continue;
+
+            string key = button.Identity;
+
+            bool locked =
+                config.Windows.TryGetValue(key, out var placement)
+                && placement.Locked;
+
+            layout.Windows.Add(new HomeWindow
+            {
+                ApplicationPath = description.Value.app,
+                WindowTitle = description.Value.title,
+                MonitorDeviceName =
+                    Screen.FromHandle(hwnd).DeviceName,
+
+                X = rect.Left,
+                Y = rect.Top,
+                Width = rect.Width,
+                Height = rect.Height,
+
+                WasLocked = locked
+            });
+        }
+
+        return layout;
+    }
+    public void SaveHomeLayout()
+    {
+        var confirmation = MessageBox.Show(
+            "Save the current window arrangement as your Home Layout?\n\n" +
+            "This will replace your previously saved Home Layout.\n\n" +
+            "No windows will be moved.",
+            "WindowAnchor - Save Home Layout",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        if (confirmation != DialogResult.Yes)
+            return;
+
+        try
+        {
+            HomeLayout layout = CaptureHomeLayout();
+
+            if (layout.Monitors.Count == 0)
+                throw new InvalidOperationException(
+                    "No active monitors were detected.");
+
+            if (layout.Windows.Count == 0)
+                throw new InvalidOperationException(
+                    "No supported application windows were captured.");
+
+            homeLayoutStore.Save(layout);
+
+            MessageBox.Show(
+                $"Home Layout saved successfully.\n\n" +
+                $"Monitors: {layout.Monitors.Count}\n" +
+                $"Windows: {layout.Windows.Count}\n\n" +
+                "Physical monitor identity matching is not yet enabled.",
+                "WindowAnchor",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                "Unable to save Home Layout:\n\n" + ex.Message,
+                "WindowAnchor",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
     public void SavePosition(IntPtr h,string key)
     {
