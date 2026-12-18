@@ -22,6 +22,8 @@ public sealed class NativeDisplayIdentityTests
         foreach (var display in displays)
         {
             Console.WriteLine("----------------------------");
+            Console.WriteLine(
+                $"Windows Display: {display.SourceDeviceName ?? "(unknown)"}");
 
             Console.WriteLine(
                 $"Friendly Name: {display.FriendlyName ?? "(unknown)"}");

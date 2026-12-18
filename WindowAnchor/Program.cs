@@ -336,16 +336,42 @@ monitorStartupTimer.Start();
 
         var layout = new HomeLayout();
 
+        // WA-302-03B: Map Windows displays to physical monitors.
+        var nativeProvider = new NativeDisplayIdentityProvider();
+
+        var physicalDisplays = nativeProvider.GetActiveDisplays();
+
+        var physicalBySource = physicalDisplays
+            .Where(d => !string.IsNullOrWhiteSpace(d.SourceDeviceName))
+            .GroupBy(d => d.SourceDeviceName!, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() == 1)
+            .ToDictionary(
+                g => g.Key,
+                g => g.Single(),
+                StringComparer.OrdinalIgnoreCase);
+
         // Capture the current monitor arrangement.
         foreach (var screen in Screen.AllScreens)
         {
+            physicalBySource.TryGetValue(
+                screen.DeviceName,
+                out var physical);
+
             layout.Monitors.Add(new HomeMonitor
             {
                 DeviceName = screen.DeviceName,
+
+                DevicePath = physical?.DevicePath,
+                FriendlyName = physical?.FriendlyName,
+
+                EdidManufacturerId = physical?.EdidManufacturerId,
+                EdidProductCodeId = physical?.EdidProductCodeId,
+
                 X = screen.Bounds.X,
                 Y = screen.Bounds.Y,
                 Width = screen.Bounds.Width,
                 Height = screen.Bounds.Height,
+
                 IsPrimary = screen.Primary
             });
         }
