@@ -87,6 +87,10 @@ public sealed class Manager : ApplicationContext
             "Save Home Layout...",
             null,
             (_, _) => SaveHomeLayout());
+        menu.Items.Add(
+    "Preview Home Layout...",
+    null,
+    (_, _) => PreviewHomeLayout());
 
         menu.Items.Add(new ToolStripSeparator());
 
@@ -473,6 +477,103 @@ monitorStartupTimer.Start();
         {
             MessageBox.Show(
                 "Unable to save Home Layout:\n\n" + ex.Message,
+                "WindowAnchor",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+    private List<(
+    IntPtr Handle,
+    string ApplicationPath,
+    string WindowTitle)> GetLiveWindowsForRestoration()
+    {
+        var windows = new List<(
+            IntPtr Handle,
+            string ApplicationPath,
+            string WindowTitle)>();
+
+        Native.EnumWindows((hwnd, _) =>
+        {
+            if (!Candidate(hwnd))
+                return true;
+
+            var description = Describe(hwnd);
+
+            if (!description.HasValue)
+                return true;
+
+            windows.Add((
+                hwnd,
+                description.Value.app,
+                description.Value.title));
+
+            return true;
+        }, IntPtr.Zero);
+
+        return windows;
+    }
+    public void PreviewHomeLayout()
+    {
+        try
+        {
+            var layout = homeLayoutStore.Load();
+
+            if (layout is null)
+            {
+                MessageBox.Show(
+                    "No saved Home Layout exists.",
+                    "WindowAnchor",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                return;
+            }
+
+            var builder = new HomeRestorationPreviewBuilder();
+            var windows = builder.Build(layout);
+
+            if (windows.Count == 0)
+            {
+                MessageBox.Show(
+                    "The saved Home Layout contains no windows.",
+                    "WindowAnchor",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                return;
+            }
+
+            var liveWindows = GetLiveWindowsForRestoration();
+            var matcher = new HomeWindowMatcher();
+
+            var summary = string.Join(
+                Environment.NewLine,
+                layout.Windows.Select(saved =>
+                {
+                    var match = matcher.Match(saved, liveWindows);
+
+                    string status = match.Status switch
+                    {
+                        HomeWindowMatchStatus.Matched => "Ready",
+                        HomeWindowMatchStatus.NotFound => "Not found",
+                        HomeWindowMatchStatus.Ambiguous => "Ambiguous",
+                        _ => "Unknown"
+                    };
+
+                    return $"{saved.WindowTitle} ({saved.MonitorDeviceName}) - {status}";
+                }));
+
+            MessageBox.Show(
+                $"Saved Home Layout contains {windows.Count} windows:\n\n" +
+                summary,
+                "WindowAnchor - Home Layout Preview",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                "Unable to preview Home Layout:\n\n" + ex.Message,
                 "WindowAnchor",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
